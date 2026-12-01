@@ -1,0 +1,356 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Aurvia Threshold Check</title>
+  <style>
+    :root {
+      --bg: #f4f6fb;
+      --card: #ffffff;
+      --text: #1f2937;
+      --muted: #6b7280;
+      --border: #d1d5db;
+      --primary: #2563eb;
+      --primary-hover: #1d4ed8;
+      --emerald: #059669;
+      --emerald-bg: #d1fae5;
+      --red: #dc2626;
+      --red-bg: #fee2e2;
+    }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      font-family: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+      background: var(--bg);
+      color: var(--text);
+      min-height: 100vh;
+      display: flex;
+      justify-content: center;
+      align-items: flex-start;
+      padding: 48px 16px;
+    }
+    .card {
+      width: 100%;
+      max-width: 520px;
+      background: var(--card);
+      border-radius: 12px;
+      box-shadow: 0 4px 20px rgba(0, 0, 0, 0.06);
+      padding: 28px;
+    }
+    h1 { margin: 0 0 4px; font-size: 1.4rem; }
+    .subtitle { margin: 0 0 24px; color: var(--muted); font-size: 0.9rem; }
+    label { display: block; font-weight: 600; font-size: 0.9rem; margin-bottom: 6px; }
+    .hint { font-weight: 400; color: var(--muted); }
+    input {
+      width: 100%;
+      padding: 10px 12px;
+      font-size: 1rem;
+      border: 1px solid var(--border);
+      border-radius: 8px;
+      margin-bottom: 18px;
+    }
+    input:focus { outline: 2px solid var(--primary); border-color: transparent; }
+    input:disabled { background: #f3f4f6; }
+    button {
+      width: 100%;
+      padding: 12px;
+      font-size: 1rem;
+      font-weight: 600;
+      color: #fff;
+      background: var(--primary);
+      border: none;
+      border-radius: 8px;
+      cursor: pointer;
+      display: flex;
+      justify-content: center;
+      align-items: center;
+      gap: 8px;
+    }
+    button:hover:not(:disabled) { background: var(--primary-hover); }
+    button:disabled { opacity: 0.6; cursor: not-allowed; }
+    .spinner {
+      width: 16px; height: 16px;
+      border: 2px solid rgba(255, 255, 255, 0.5);
+      border-top-color: #fff;
+      border-radius: 50%;
+      animation: spin 0.8s linear infinite;
+    }
+    @keyframes spin { to { transform: rotate(360deg); } }
+    .result { margin-top: 24px; }
+    .average { font-size: 0.95rem; margin-bottom: 12px; }
+    .average strong { font-size: 1.3rem; }
+    .badge-stable {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      padding: 6px 14px;
+      border-radius: 999px;
+      background: var(--emerald-bg);
+      color: var(--emerald);
+      border: 1px solid var(--emerald);
+      font-weight: 700;
+      letter-spacing: 0.04em;
+    }
+    .callout-critical {
+      padding: 14px 16px;
+      border-radius: 8px;
+      background: var(--red-bg);
+      border: 2px solid var(--red);
+      border-left-width: 6px;
+      color: var(--red);
+    }
+    .callout-critical .title { font-weight: 800; letter-spacing: 0.04em; margin-bottom: 4px; }
+    .callout-critical p { margin: 0; color: #7f1d1d; font-size: 0.9rem; }
+    .values { margin-top: 18px; }
+    .values-title { font-size: 0.85rem; font-weight: 600; color: var(--muted); margin-bottom: 8px; }
+    .values-list { display: flex; flex-wrap: wrap; gap: 8px; }
+    .value-chip {
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      min-width: 64px;
+      padding: 6px 10px;
+      border-radius: 8px;
+      border: 1px solid var(--border);
+      background: #f9fafb;
+    }
+    .value-chip .num { font-weight: 700; font-size: 1rem; }
+    .value-chip .dev { font-size: 0.75rem; color: var(--muted); }
+    .value-chip.bad { background: var(--red-bg); border: 2px solid var(--red); }
+    .value-chip.bad .num, .value-chip.bad .dev { color: var(--red); }
+    .error {
+      margin-top: 18px;
+      padding: 12px 14px;
+      border-radius: 8px;
+      background: #fff7ed;
+      border: 1px solid #fdba74;
+      color: #9a3412;
+      font-size: 0.9rem;
+    }
+    .error ul { margin: 6px 0 0; padding-left: 18px; }
+  </style>
+</head>
+<body>
+  <div id="root"></div>
+
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/react/18.3.1/umd/react.production.min.js"></script>
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/react-dom/18.3.1/umd/react-dom.production.min.js"></script>
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/babel-standalone/7.24.7/babel.min.js"></script>
+
+  <script type="text/babel">
+    const { useState, useRef, useEffect } = React;
+
+    // Plain decimal / scientific numbers only (rejects "12abc", "0x10", "1,,2" leftovers, etc.)
+    const NUMBER_PATTERN = /^[-+]?(\d+\.?\d*|\.\d+)([eE][-+]?\d+)?$/;
+
+    function parseStreamValues(raw) {
+      const parts = raw
+        .split(",")
+        .map((part) => part.trim())
+        .filter((part) => part !== ""); // tolerate trailing / double commas
+
+      if (parts.length === 0) {
+        return { error: "Enter at least one number." };
+      }
+
+      const invalid = parts.filter((part) => !NUMBER_PATTERN.test(part) || !Number.isFinite(Number(part)));
+      if (invalid.length > 0) {
+        return { error: `These are not valid numbers: ${invalid.map((v) => `"${v}"`).join(", ")}` };
+      }
+
+      return { values: parts.map(Number) };
+    }
+
+    function parseVariance(raw) {
+      const trimmed = raw.trim();
+      if (trimmed === "" || !NUMBER_PATTERN.test(trimmed)) {
+        return { error: "max_variance must be a number." };
+      }
+      const value = Number(trimmed);
+      if (!Number.isFinite(value) || value < 0) {
+        return { error: "max_variance must be a finite number of 0 or more." };
+      }
+      return { value };
+    }
+
+    function formatNumber(n) {
+      return typeof n === "number" && Number.isFinite(n) ? Number(n.toFixed(4)).toString() : "∞";
+    }
+
+    function ValuesView({ values }) {
+      const badCount = values.filter((v) => v.exceeds).length;
+      return (
+        <div className="values">
+          <div className="values-title">
+            Each value (distance from average){badCount > 0 ? ` - ${badCount} over the limit` : ""}
+          </div>
+          <div className="values-list">
+            {values.map((v, i) => (
+              <div
+                key={i}
+                className={v.exceeds ? "value-chip bad" : "value-chip"}
+                title={v.exceeds ? "Over the max variance" : "Within the max variance"}
+              >
+                <span className="num">{formatNumber(v.value)}</span>
+                <span className="dev">±{formatNumber(v.deviation)}</span>
+              </div>
+            ))}
+          </div>
+        </div>
+      );
+    }
+
+    function ResultView({ result }) {
+      return (
+        <div className="result">
+          <div className="average">
+            Average: <strong>{formatNumber(result.average)}</strong>
+          </div>
+          {result.status === "STABLE" ? (
+            <span className="badge-stable">● STABLE</span>
+          ) : (
+            <div className="callout-critical" role="alert">
+              <div className="title">⚠ CRITICAL</div>
+              <p>At least one value deviates from the average by more than the allowed variance.</p>
+            </div>
+          )}
+          {Array.isArray(result.values) && <ValuesView values={result.values} />}
+        </div>
+      );
+    }
+
+    function ErrorView({ error }) {
+      return (
+        <div className="error" role="alert">
+          <strong>{error.message}</strong>
+          {error.details && error.details.length > 0 && (
+            <ul>
+              {error.details.map((d, i) => (
+                <li key={i}>{d.field ? `${d.field}: ` : ""}{d.message}</li>
+              ))}
+            </ul>
+          )}
+        </div>
+      );
+    }
+
+    function App() {
+      const [streamInput, setStreamInput] = useState("10, 15, 22, 19, 8");
+      const [varianceInput, setVarianceInput] = useState("10");
+      const [loading, setLoading] = useState(false);
+      const [result, setResult] = useState(null);
+      const [error, setError] = useState(null);
+
+      // Synchronous guard: state updates are async, so a fast double-click could
+      // otherwise slip a second request in before the button re-renders disabled.
+      const inFlight = useRef(false);
+      const controllerRef = useRef(null);
+
+      useEffect(() => () => controllerRef.current?.abort(), []);
+
+      async function checkMetrics(event) {
+        event.preventDefault();
+        if (inFlight.current) return;
+
+        const stream = parseStreamValues(streamInput);
+        const variance = parseVariance(varianceInput);
+        if (stream.error || variance.error) {
+          setResult(null);
+          setError({ message: stream.error || variance.error });
+          return;
+        }
+
+        inFlight.current = true;
+        setLoading(true);
+        setError(null);
+        setResult(null);
+
+        const controller = new AbortController();
+        controllerRef.current = controller;
+
+        try {
+          const response = await fetch("/api/threshold", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ stream_values: stream.values, max_variance: variance.value }),
+            signal: controller.signal,
+          });
+
+          let data = null;
+          try {
+            data = await response.json();
+          } catch {
+            data = null;
+          }
+
+          if (!response.ok) {
+            setError({
+              message: (data && data.detail) || `Request failed (HTTP ${response.status}).`,
+              details: data && Array.isArray(data.errors) ? data.errors : [],
+            });
+            return;
+          }
+
+          if (!data || typeof data.average !== "number" || !["STABLE", "CRITICAL"].includes(data.status)) {
+            setError({ message: "The server returned an unexpected response." });
+            return;
+          }
+
+          setResult(data);
+        } catch (err) {
+          if (err.name !== "AbortError") {
+            setError({ message: "Could not reach the server. Is it running?" });
+          }
+        } finally {
+          inFlight.current = false;
+          setLoading(false);
+        }
+      }
+
+      return (
+        <div className="card">
+          <h1>Threshold Verification</h1>
+          <p className="subtitle">Checks whether any value strays further from the mean than the allowed variance.</p>
+
+          <form onSubmit={checkMetrics} noValidate>
+            <label htmlFor="stream">
+              Stream values <span className="hint">(comma-separated)</span>
+            </label>
+            <input
+              id="stream"
+              type="text"
+              value={streamInput}
+              onChange={(e) => setStreamInput(e.target.value)}
+              placeholder="10, 15, 22, 19, 8"
+              disabled={loading}
+            />
+
+            <label htmlFor="variance">Max variance</label>
+            <input
+              id="variance"
+              type="number"
+              min="0"
+              step="any"
+              value={varianceInput}
+              onChange={(e) => setVarianceInput(e.target.value)}
+              placeholder="10"
+              disabled={loading}
+            />
+
+            <button type="submit" disabled={loading} aria-busy={loading}>
+              {loading && <span className="spinner" aria-hidden="true"></span>}
+              {loading ? "Checking…" : "Check Metrics"}
+            </button>
+          </form>
+
+          {error && <ErrorView error={error} />}
+          {result && <ResultView result={result} />}
+        </div>
+      );
+    }
+
+    ReactDOM.createRoot(document.getElementById("root")).render(<App />);
+  </script>
+</body>
+</html>

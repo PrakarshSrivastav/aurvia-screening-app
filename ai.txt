@@ -1,0 +1,38 @@
+AI USAGE - what i used claude for
+=================================
+
+just being upfront about how i used AI (claude) in this assignment.
+
+---------------------------------
+what i did (backend)
+---------------------------------
+- wrote app.py myself - the fastapi app and the POST /api/threshold endpoint
+- made the pydantic model ThresholdRequest with stream_values (list of floats)
+  and max_variance (float)
+- added min_length=1 so an empty list gets rejected
+- wrote the two field validators that block strings and true/false values
+  from getting in (pydantic would otherwise turn "5" into 5.0 on its own)
+- wrote the logic: find the average, then go through every number and check
+  if it's further from the average than max_variance -> CRITICAL, else STABLE
+
+---------------------------------
+what claude did (frontend)
+---------------------------------
+claude wrote templates/index.html (the react part):
+- react + babel loaded from a CDN, so no separate build or second port
+- text box for comma separated values + number box for max_variance
+- "Check Metrics" button that sends a fetch() to /api/threshold
+- cleans up the input before sending (removes extra spaces, ignores trailing
+  commas, tells you which values aren't numbers)
+- button gets disabled + shows "Checking..." while the request is going,
+  so double clicking doesn't send 2 requests
+- green badge for STABLE, red warning box for CRITICAL
+- shows the error message if the backend sends back a 400
+
+---------------------------------
+testing
+---------------------------------
+claude also tested it: ran the backend with good and bad inputs (empty list,
+strings, null, NaN, negative variance, broken json) and checked the page in a
+browser - STABLE, CRITICAL, messy input and spam clicking the button all worked.
+i went through the code after to understand what each part does.

@@ -1,0 +1,110 @@
+HOW IT WORKS - step by step
+===========================
+
+the whole thing is one app. one command starts both the backend and the page.
+
+---------------------------------
+1. starting it
+---------------------------------
+- you run: python app.py
+- that starts a uvicorn server on http://127.0.0.1:8000
+- fastapi sets up 2 things:
+    - POST /api/threshold  -> the api that does the checking
+    - "/"                  -> serves templates/index.html (the react page)
+- the api route is added before the "/" mount, otherwise "/" would grab
+  every request including the api one
+
+---------------------------------
+2. opening the page
+---------------------------------
+- you go to http://127.0.0.1:8000 in the browser
+- fastapi sends back index.html
+- the page loads react + babel from a CDN and shows the form:
+    - stream values box  (like: 10, 15, 22, 19, 8)
+    - max variance box   (like: 10)
+    - Check Metrics button
+
+---------------------------------
+3. clicking "Check Metrics"
+---------------------------------
+the page first checks the input itself before sending anything:
+- splits the text on commas
+- removes spaces around each value
+- throws away empty bits (so "1, 2, 3," still works)
+- if something isn't a number (like "abc"), it shows
+  "These are not valid numbers: "abc"" and stops there
+- max variance has to be a number that's 0 or more
+
+if everything is fine:
+- the button gets disabled and says "Checking..."
+- inputs get locked too
+- a fetch() POST goes to /api/threshold with json like:
+    {"stream_values": [10, 15, 22, 19, 8], "max_variance": 10}
+
+(if you spam click, only 1 request goes out - there's a flag that blocks
+ any click while a request is already running)
+
+---------------------------------
+4. backend checks the data (pydantic)
+---------------------------------
+the json goes into the ThresholdRequest model:
+- stream_values must be a list with at least 1 number
+- no strings, no true/false, no null, no NaN / Infinity
+- max_variance must be a number, 0 or more
+
+if anything is wrong -> the exception handler sends back a 400 like:
+    {"detail": "Invalid request payload",
+     "errors": [{"field": "stream_values", "message": "..."}]}
+
+(fastapi normally sends 422, we changed it to 400 because the task says so)
+
+---------------------------------
+5. backend does the math
+---------------------------------
+- calculate_mean() finds the average
+    10 + 15 + 22 + 19 + 8 = 74,  74 / 5 = 14.8
+- check_threshold() goes through each number and checks how far it is
+  from the average:
+    10 -> 4.8 away
+    15 -> 0.2 away
+    22 -> 7.2 away
+    19 -> 4.2 away
+     8 -> 6.8 away
+- if any number is further away than max_variance -> "CRITICAL"
+- if all of them are within it -> "STABLE"
+
+so with max_variance = 10 -> biggest gap is 7.2 -> STABLE
+   with max_variance = 5  -> 7.2 is more than 5  -> CRITICAL
+
+- check_each_value() also saves the gap for every number and marks
+  exceeds = true if that number is over the limit
+- sends back something like (max_variance = 5):
+    {"average": 14.8, "status": "CRITICAL",
+     "values": [{"value": 10, "deviation": 4.8, "exceeds": false},
+                {"value": 15, "deviation": 0.2, "exceeds": false},
+                {"value": 22, "deviation": 7.2, "exceeds": true},
+                {"value": 19, "deviation": 4.2, "exceeds": false},
+                {"value": 8,  "deviation": 6.8, "exceeds": true}]}
+
+if anything random breaks on the server, the catch-all handler sends a
+clean {"detail": "Internal server error"} instead of a python crash log.
+
+---------------------------------
+6. page shows the result
+---------------------------------
+- button goes back to normal
+- shows "Average: 14.8"
+- STABLE   -> green badge
+- CRITICAL -> red warning box
+- under that, every value is shown as a small box with its gap from the
+  average (like "22  ±7.2"). the ones over the limit turn red, and it says
+  how many are over (like "2 over the limit")
+- 400 error -> orange box with the error message from the backend
+- server not running -> "Could not reach the server. Is it running?"
+
+---------------------------------
+quick flow
+---------------------------------
+type values -> click button -> page checks input -> fetch POST
+-> pydantic validates -> mean + deviation check -> json back
+-> green badge or red box + bad values in red

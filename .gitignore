@@ -1,0 +1,17 @@
+# python
+__pycache__/
+*.pyc
+
+# virtual envs
+venv/
+.venv/
+env/
+
+# editor / os stuff
+.vscode/
+.idea/
+.DS_Store
+Thumbs.db
+
+# the assignment pdf
+*.pdf
